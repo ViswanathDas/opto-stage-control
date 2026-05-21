@@ -22,39 +22,6 @@ from typing import Dict, Optional
 import matplotlib.pyplot as plt
 
 
-def sensitivity_function(Phi, Gamma, C, K_gain, omega_range):
-    """
-    Compute the closed-loop sensitivity function S(jω) = 1 / (1 + L(jω))
-    where L(jω) is the loop gain transfer function.
-
-    Parameters
-    ----------
-    Phi, Gamma, C : discrete-time state-space matrices (single axis)
-    K_gain        : state-feedback gain vector (for state feedback control)
-    omega_range   : array of frequencies [rad/s]
-
-    Returns
-    -------
-    S_mag : array — |S(jω)|
-    """
-    dt = 1e-4   # placeholder; actual dt should be passed
-    n = Phi.shape[0]
-
-    # Compute open-loop FRF L(jω) = C (zI - Phi + Gamma K)^{-1} Gamma K  (approx)
-    # For display purposes, use continuous-time approximation via scipy
-    A_cont = (Phi - np.eye(n)) / dt   # approximate
-    B_cont = Gamma / dt
-
-    # Plant transfer function (single axis)
-    sys_plant = signal.StateSpace(A_cont, B_cont, C, np.zeros((C.shape[0], B_cont.shape[1])))
-    w, H_plant = signal.freqs(sys_plant.to_tf().num[0][0], sys_plant.to_tf().den[0][0], worN=omega_range)
-
-    # Simplified: return 1 / (1 + |L|) as magnitude approximation
-    L_mag = np.abs(H_plant)
-    S_mag = 1.0 / (1.0 + L_mag)
-    return S_mag
-
-
 def compute_error_budget(
     stage_params,
     controller_bandwidth_hz: float = 50.0,
@@ -84,14 +51,23 @@ def compute_error_budget(
     budget = {}
 
     def run_sim(force_dist, sensor_noise):
-        """Closed-loop simulation, return RMS position error."""
+        """
+        Closed-loop simulation, return RMS position error.
+        Both position feedback and velocity damping use noisy/estimated
+        signals so the noise budget is self-consistent: velocity is
+        estimated by finite-differencing the noisy position measurement.
+        """
         x = np.zeros(2)
-        pos_err = np.zeros(n_sim)
+        pos_err  = np.zeros(n_sim)
+        y_prev   = 0.0
         for k in range(n_sim):
             y_meas = float(C @ x) + sensor_noise[k]
+            # Velocity estimate from differenced noisy position (consistent)
+            v_est = (y_meas - y_prev) / dt
+            y_prev = y_meas
             r = 0.0   # zero setpoint (disturbance rejection test)
             e = r - y_meas
-            u = float(K_state[0] * e - K_state[1] * x[1])
+            u = float(K_state[0] * e - K_state[1] * v_est)
             u = np.clip(u, sp.u_min, sp.u_max)
             x = Phi @ x + Gamma.flatten() * (u + force_dist[k])
             pos_err[k] = float(C @ x)
@@ -120,8 +96,10 @@ def compute_error_budget(
     delay_rms = sp.sensor_noise_std * (omega_c * dt)   # first-order approximation
     budget['computational_delay'] = float(delay_rms)
 
-    # 6. RSS total
-    budget['total_rss'] = float(np.sqrt(sum(v**2 for v in budget.values())))
+    # 6. RSS total — computed over named sources only, not itself
+    _source_keys = ['sensor_noise', 'floor_vibration', 'actuator_noise',
+                    'thermal_drift', 'computational_delay']
+    budget['total_rss'] = float(np.sqrt(sum(budget[k]**2 for k in _source_keys)))
 
     return budget
 
