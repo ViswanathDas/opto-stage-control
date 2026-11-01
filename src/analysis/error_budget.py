@@ -61,7 +61,7 @@ def compute_error_budget(
         pos_err  = np.zeros(n_sim)
         y_prev   = 0.0
         for k in range(n_sim):
-            y_meas = float(C @ x) + sensor_noise[k]
+            y_meas = (C @ x).item() + sensor_noise[k]
             # Velocity estimate from differenced noisy position (consistent)
             v_est = (y_meas - y_prev) / dt
             y_prev = y_meas
@@ -70,7 +70,7 @@ def compute_error_budget(
             u = float(K_state[0] * e - K_state[1] * v_est)
             u = np.clip(u, sp.u_min, sp.u_max)
             x = Phi @ x + Gamma.flatten() * (u + force_dist[k])
-            pos_err[k] = float(C @ x)
+            pos_err[k] = (C @ x).item()
         return float(np.sqrt(np.mean(pos_err**2)))
 
     zero_noise = np.zeros(n_sim)
@@ -109,16 +109,18 @@ def print_error_budget(budget: Dict[str, float]):
     print("\n" + "="*55)
     print(f"{'POSITIONING ERROR BUDGET':^55}")
     print("="*55)
-    print(f"{'Source':<30} {'RMS Error':>12} {'% of Total':>10}")
+    print(f"{'Source':<30} {'RMS Error':>12} {'Variance share':>15}")
     print("-"*55)
 
     total = budget.get('total_rss', 1e-12)
     for source, rms in budget.items():
         if source == 'total_rss':
             continue
-        pct = 100 * rms / total if total > 0 else 0
+        # Independent sources add in variance (RSS), so the share of the
+        # total is (rms / total)^2. These shares sum to 100 percent.
+        pct = 100 * (rms / total) ** 2 if total > 0 else 0
         nm = rms * 1e9
-        print(f"  {source:<28} {nm:>8.2f} nm  {pct:>8.1f}%")
+        print(f"  {source:<28} {nm:>8.2f} nm  {pct:>13.1f}%")
 
     print("-"*55)
     total_nm = total * 1e9

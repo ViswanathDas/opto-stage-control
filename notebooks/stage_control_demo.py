@@ -108,10 +108,10 @@ def part2_controller_comparison(params):
     x = np.zeros(2)
     pos_pid, u_pid = np.zeros(n_steps), np.zeros(n_steps)
     for k in range(n_steps):
-        y = float(C @ x) + rng.normal(0, params.sensor_noise_std)
+        y = (C @ x).item() + rng.normal(0, params.sensor_noise_std)
         u = pid.compute(r=r[k], y=y)
         x = Phi @ x + Gamma.flatten() * u
-        pos_pid[k] = float(C @ x)
+        pos_pid[k] = (C @ x).item()
         u_pid[k]   = u
 
     # ── LQR ──────────────────────────────────────────────────────────────────
@@ -126,7 +126,7 @@ def part2_controller_comparison(params):
         u = float(-K_lqr @ (x - np.array([r[k], 0.0])))
         u = np.clip(u, params.u_min, params.u_max)
         x = Phi @ x + Gamma.flatten() * u
-        pos_lqr[k] = float(C @ x)
+        pos_lqr[k] = (C @ x).item()
         u_lqr[k]   = u
 
     # ── MPC ──────────────────────────────────────────────────────────────────
@@ -139,7 +139,7 @@ def part2_controller_comparison(params):
     for k in range(n_steps):
         u = mpc.compute(x, r[k])
         x = Phi @ x + Gamma.flatten() * u
-        pos_mpc[k] = float(C @ x)
+        pos_mpc[k] = (C @ x).item()
         u_mpc[k]   = u
 
     # ── Metrics ───────────────────────────────────────────────────────────────
@@ -240,11 +240,11 @@ def part3_mpc_constraint_benchmark(params):
     pos_pid, u_pid = np.zeros(n_steps), np.zeros(n_steps)
     rng = np.random.default_rng(1)
     for k in range(n_steps):
-        y = float(C @ x) + rng.normal(0, params.sensor_noise_std)
+        y = (C @ x).item() + rng.normal(0, params.sensor_noise_std)
         u = pid.compute(r=r[k], y=y)
         u = np.clip(u, -u_tight, u_tight)      # external saturation
         x = Phi @ x + Gamma.flatten() * u
-        pos_pid[k] = float(C @ x)
+        pos_pid[k] = (C @ x).item()
         u_pid[k]   = u
 
     # ── LQR saturated ────────────────────────────────────────────────────────
@@ -259,7 +259,7 @@ def part3_mpc_constraint_benchmark(params):
         u = float(-K_lqr @ (x - np.array([r[k], 0.0])))
         u = np.clip(u, -u_tight, u_tight)
         x = Phi @ x + Gamma.flatten() * u
-        pos_lqr[k] = float(C @ x)
+        pos_lqr[k] = (C @ x).item()
         u_lqr[k]   = u
 
     # ── MPC with tight constraint (explicitly in optimisation) ───────────────
@@ -272,7 +272,7 @@ def part3_mpc_constraint_benchmark(params):
     for k in range(n_steps):
         u = mpc.compute(x, r[k])
         x = Phi @ x + Gamma.flatten() * u
-        pos_mpc[k] = float(C @ x)
+        pos_mpc[k] = (C @ x).item()
         u_mpc[k]   = u
 
     # ── Metrics ───────────────────────────────────────────────────────────────
@@ -343,13 +343,13 @@ def part4_frf_identification(params):
     print("=" * 60)
     print("PART 4 — FRF-Based System Identification")
     print("=" * 60)
-    print("  Simulates a broadband chirp excitation experiment.")
+    print("  Simulates a broadband chirp excitation experiment (no hardware).")
     print("  Computes FRF via H1 estimator, fits mass-spring-damper model.")
     print("  In practice, this workflow is used during commissioning of")
     print("  precision stages (ASML, TNO, Prodrive) before controller design.\n")
 
     fs      = 10_000.0    # 10 kHz sample rate
-    T_id    = 10.0        # 10 seconds — enough averages for good coherence
+    T_id    = 20.0        # 20 s: long enough for fine frequency resolution and averaging
     t       = np.arange(int(T_id * fs)) / fs
     n_id    = len(t)
 
@@ -359,19 +359,19 @@ def part4_frf_identification(params):
 
     u_chirp = chirp_signal(t, f_start=1.0, f_end=400.0, amplitude=2.0)
 
-    # add output noise to simulate real measurement
+    # add output noise to mimic a sensor in a real experiment
     rng = np.random.default_rng(7)
     noise_scale = params.sensor_noise_std * 20.0    # slightly noisy FRF scenario
 
     x = np.zeros(2)
-    y_meas = np.zeros(n_id)
+    y_sim = np.zeros(n_id)
     for k in range(n_id):
         x = Phi @ x + Gamma.flatten() * u_chirp[k]
-        y_meas[k] = float(C @ x) + rng.normal(0, noise_scale)
+        y_sim[k] = (C @ x).item() + rng.normal(0, noise_scale)
 
     # ── Compute FRF ──────────────────────────────────────────────────────────
-    frf = compute_frf(u_chirp, y_meas, fs=fs,
-                      window='hann', nperseg=2048, noverlap=1024)
+    frf = compute_frf(u_chirp, y_sim, fs=fs,
+                      window='hann', nperseg=16384, noverlap=8192)  # 0.61 Hz bins resolve the 11.3 Hz mode
 
     # ── Fit parametric model ─────────────────────────────────────────────────
     try:
@@ -405,7 +405,7 @@ def part5_error_budget(params):
     print("  contributors: sensor noise, floor vibration, actuator noise,")
     print("  thermal drift, computational delay.\n")
 
-    budget = compute_error_budget(params, controller_bandwidth_hz=200.0, dt=1e-4)
+    budget = compute_error_budget(params, controller_bandwidth_hz=50.0, dt=1e-4)  # 50 Hz, as reported in README
     print_error_budget(budget)
 
     fig = plot_error_budget_waterfall(budget)
